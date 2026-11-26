@@ -34,7 +34,7 @@
     #saveBtn { background: #1e88e5; display: none; }
     .hidden-input { display: none; }
     audio { width: 100%; margin: 15px 0; display: none; }
-    
+
     /* Live Progress Bar */
     #progressContainer {
       width: 100%; background: #e0e0e0; border-radius: 8px;
@@ -50,7 +50,7 @@
 <body>
   <div class="card">
     <h2>Voice Recorder</h2>
-    
+
     <div class="input-group">
       <label for="rowIdInput">Record ID:</label>
       <input type="text" id="rowIdInput" placeholder="Enter Record ID">
@@ -74,6 +74,7 @@
   <script>
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxI5O_QROYqNVFPDhALnRHj263PfpvLESTIAOi3H22s1MDulirDxk2imD9PPu7CRutFZQ/exec";
     let selectedFile = null;
+    let isUploading = false;
 
     const recordInput = document.getElementById('recordInput');
     const attachInput = document.getElementById('attachInput');
@@ -83,10 +84,15 @@
     const progressContainer = document.getElementById('progressContainer');
     const progressBar = document.getElementById('progressBar');
 
-    if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("./sw.js").catch(err => console.log("SW Error:", err));
-    }
+    // Upload chalte waqt galti se tab close hone se bachaye
+    window.addEventListener('beforeunload', (e) => {
+      if (isUploading) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
 
+    // URL se ?id= ya ?rowId= read karein
     const params = new URLSearchParams(window.location.search);
     const recordId = params.get("id") || params.get("rowId");
     if (recordId) {
@@ -103,6 +109,7 @@
     }
 
     async function uploadAudio(file, currentRowId) {
+      isUploading = true;
       saveBtn.disabled = true;
       progressContainer.style.display = 'block';
       progressBar.style.width = '0%';
@@ -110,6 +117,7 @@
       status.innerText = "Upload session ban raha hai...";
 
       try {
+        // Step 1: Apps Script se Drive Resumable Upload URL lein
         const sessionRes = await fetch(APPS_SCRIPT_URL, {
           method: "POST",
           headers: { "Content-Type": "text/plain" },
@@ -126,79 +134,71 @@
           throw new Error(sessionData.message || "Upload URL nahi mila.");
         }
 
-        const reg = await navigator.serviceWorker.ready;
-        if ("backgroundFetch" in reg) {
-          const fetchId = `${currentRowId}__${Date.now()}`;
-          const request = new Request(sessionData.uploadUrl, {
-            method: "PUT",
-            body: file
-          });
+        // Step 2: 256 KB Chunked Upload with Auto-Retry
+        const CHUNK_SIZE = 256 * 1024;
+        let start = 0;
+        let fileId = null;
 
-          const bgFetch = await reg.backgroundFetch.fetch(fetchId, [request], {
-            title: `Uploading Audio (${currentRowId})...`
-          });
+        while (start < file.size) {
+          const end = Math.min(start + CHUNK_SIZE, file.size);
+          const chunk = file.slice(start, end);
+          let uploaded = false;
+          let retries = 0;
 
-          status.innerText = "Uploading... 0% (Tab close karne par bhi chalta rahega)";
-          saveBtn.style.display = 'none';
-
-          // Live progress listener
-          bgFetch.addEventListener('progress', () => {
-            if (bgFetch.uploaded > 0) {
-              updateProgress(bgFetch.uploaded, file.size);
-            }
-            if (bgFetch.result === 'success') {
-              progressBar.style.width = '100%';
-              progressBar.style.background = '#43a047';
-              status.innerText = "Upload Complete! Drive & AppSheet mein save ho gaya.";
-            } else if (bgFetch.result === 'failure') {
-              progressBar.style.background = '#e53935';
-              status.innerText = "Upload Fail ho gaya (" + (bgFetch.failureReason || "Network error") + "). Dobara try karein.";
-              saveBtn.style.display = 'block';
-              saveBtn.disabled = false;
-            }
-          });
-
-        } else {
-          // Fallback with live progress (XMLHttpRequest)
-          const xhr = new XMLHttpRequest();
-          xhr.open("PUT", sessionData.uploadUrl, true);
-
-          xhr.upload.onprogress = (e) => {
-            if (e.lengthComputable) updateProgress(e.loaded, e.total);
-          };
-
-          xhr.onload = async () => {
-            if (xhr.status === 200 || xhr.status === 201) {
-              const driveData = JSON.parse(xhr.responseText);
-              status.innerText = "Sheet update ho rahi hai...";
-              await fetch(APPS_SCRIPT_URL, {
-                method: "POST",
-                headers: { "Content-Type": "text/plain" },
-                body: JSON.stringify({
-                  action: "complete",
-                  rowId: currentRowId,
-                  fileId: driveData.id
-                })
+          while (!uploaded && retries < 5) {
+            try {
+              const res = await fetch(sessionData.uploadUrl, {
+                method: "PUT",
+                headers: {
+                  "Content-Range": `bytes ${start}-${end - 1}/${file.size}`
+                },
+                body: chunk
               });
-              progressBar.style.width = '100%';
-              progressBar.style.background = '#43a047';
-              status.innerText = "Upload Complete! Drive & AppSheet mein save ho gaya.";
-              saveBtn.style.display = 'none';
-            } else {
-              throw new Error("Drive HTTP Error: " + xhr.status);
+
+              if (res.status === 308) {
+                uploaded = true;
+              } else if (res.status === 200 || res.status === 201) {
+                const driveData = await res.json();
+                fileId = driveData.id;
+                uploaded = true;
+              } else {
+                throw new Error("Drive HTTP " + res.status);
+              }
+            } catch (err) {
+              retries++;
+              status.innerText = `Network slow hai, retry ${retries}/5...`;
+              await new Promise(r => setTimeout(r, 3000));
             }
-          };
+          }
 
-          xhr.onerror = () => {
-            progressBar.style.background = '#e53935';
-            status.innerText = "Network error! Dobara Save dabayein.";
-            saveBtn.style.display = 'block';
-            saveBtn.disabled = false;
-          };
+          if (!uploaded) {
+            throw new Error("Upload fail hua (CORS ya network drop). Dobara try karein.");
+          }
 
-          xhr.send(file);
+          start = end;
+          updateProgress(start, file.size);
         }
+
+        // Step 3: Apps Script ko complete signal bhejein
+        status.innerText = "Sheet update ho rahi hai...";
+        await fetch(APPS_SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: JSON.stringify({
+            action: "complete",
+            rowId: currentRowId,
+            fileId: fileId
+          })
+        });
+
+        isUploading = false;
+        progressBar.style.width = '100%';
+        progressBar.style.background = '#43a047';
+        status.innerText = "Upload Complete! Drive & AppSheet mein save ho gaya.";
+        saveBtn.style.display = 'none';
+
       } catch (err) {
+        isUploading = false;
         progressBar.style.background = '#e53935';
         status.innerText = "Error: " + err.message;
         saveBtn.style.display = 'block';
