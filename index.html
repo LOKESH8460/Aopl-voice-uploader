@@ -1,0 +1,59 @@
+<script>
+  const APPS_SCRIPT_URL = "YOUR_APPS_SCRIPT_WEB_APP_URL";
+
+  // 1. Service Worker register karein
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js");
+  }
+
+  // 2. URL se ?rowId=123 read karein
+  const params = new URLSearchParams(window.location.search);
+  if (params.get("rowId")) {
+    document.getElementById("rowIdInput").value = params.get("rowId");
+  }
+
+  async function uploadAudio(file, currentRowId) {
+    status.innerText = "Upload session ban raha hai...";
+
+    // Step A: Apps Script se Drive Upload URL lein
+    const sessionRes = await fetch(APPS_SCRIPT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({
+        action: "getUploadUrl",
+        fileName: `${currentRowId}_${Date.now()}_${file.name}`,
+        mimeType: file.type || "audio/mp4",
+        fileSize: file.size
+      })
+    });
+    const { uploadUrl } = await sessionRes.json();
+
+    // Step B: Background Fetch start karein (Android Chrome)
+    const reg = await navigator.serviceWorker.ready;
+    if ("backgroundFetch" in reg) {
+      const fetchId = `${currentRowId}__${Date.now()}`;
+      const request = new Request(uploadUrl, {
+        method: "PUT",
+        body: file
+      });
+
+      await reg.backgroundFetch.fetch(fetchId, [request], {
+        title: `Uploading Audio (${currentRowId})...`,
+        downloadTotal: file.size
+      });
+
+      status.innerText = "Background upload start ho gaya! Ab aap tab close kar sakte hain.";
+    } else {
+      // Fallback (agar browser Background Fetch support na kare)
+      status.innerText = "Normal upload chal raha hai, tab band na karein...";
+      const res = await fetch(uploadUrl, { method: "PUT", body: file });
+      const driveData = await res.json();
+      await fetch(APPS_SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify({ action: "complete", rowId: currentRowId, fileId: driveData.id })
+      });
+      status.innerText = "Upload Complete!";
+    }
+  }
+</script>
