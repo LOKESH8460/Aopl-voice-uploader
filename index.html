@@ -32,6 +32,7 @@
     #recordLabel { background: #e53935; }
     #attachLabel { background: #43a047; }
     #saveBtn { background: #1e88e5; display: none; }
+    #cancelBtn { background: #757575; display: none; font-size: 14px; padding: 10px; }
     .hidden-input { display: none; }
     audio { width: 100%; margin: 15px 0; display: none; }
 
@@ -63,7 +64,8 @@
     <input type="file" id="attachInput" class="hidden-input" accept="audio/*">
 
     <audio id="audioPlayback" controls></audio>
-    <button id="saveBtn" class="btn">Save to AppSheet</button>
+    <button id="saveBtn" class="btn">Save / Resume Upload</button>
+    <button id="cancelBtn" class="btn">Cancel Pending Upload</button>
 
     <div id="progressContainer">
       <div id="progressBar"></div>
@@ -75,16 +77,81 @@
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxI5O_QROYqNVFPDhALnRHj263PfpvLESTIAOi3H22s1MDulirDxk2imD9PPu7CRutFZQ/exec";
     let selectedFile = null;
     let isUploading = false;
+    let wakeLock = null;
 
     const recordInput = document.getElementById('recordInput');
     const attachInput = document.getElementById('attachInput');
     const audioPlayback = document.getElementById('audioPlayback');
     const saveBtn = document.getElementById('saveBtn');
+    const cancelBtn = document.getElementById('cancelBtn');
     const status = document.getElementById('status');
     const progressContainer = document.getElementById('progressContainer');
     const progressBar = document.getElementById('progressBar');
 
-    // Upload chalte waqt galti se tab close hone se bachaye
+    // --- 1. WAKE LOCK (Screen On rakhne ke liye) ---
+    async function requestWakeLock() {
+      try {
+        if ('wakeLock' in navigator) {
+          wakeLock = await navigator.wakeLock.request('screen');
+        }
+      } catch (err) {
+        console.log("WakeLock unavailable:", err.message);
+      }
+    }
+
+    function releaseWakeLock() {
+      if (wakeLock) {
+        wakeLock.release().catch(() => {});
+        wakeLock = null;
+      }
+    }
+
+    // --- 2. INDEXEDDB (Local Backup & Auto-Resume) ---
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open("VoiceUploaderDB", 1);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains("uploads")) {
+            db.createObjectStore("uploads", { keyPath: "id" });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveState(data) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction("uploads", "readwrite");
+        tx.objectStore("uploads").put({ id: "pending", ...data });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function getState() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction("uploads", "readonly");
+        const req = tx.objectStore("uploads").get("pending");
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function clearState() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction("uploads", "readwrite");
+        tx.objectStore("uploads").delete("pending");
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    // Tab close warning
     window.addEventListener('beforeunload', (e) => {
       if (isUploading) {
         e.preventDefault();
@@ -94,9 +161,9 @@
 
     // URL se ?id= ya ?rowId= read karein
     const params = new URLSearchParams(window.location.search);
-    const recordId = params.get("id") || params.get("rowId");
-    if (recordId) {
-      document.getElementById("rowIdInput").value = recordId;
+    const urlRecordId = params.get("id") || params.get("rowId");
+    if (urlRecordId) {
+      document.getElementById("rowIdInput").value = urlRecordId;
     }
 
     function updateProgress(loaded, total) {
@@ -108,35 +175,45 @@
       status.innerText = `Uploading... ${percent}% (${loadedMB} / ${totalMB} MB)`;
     }
 
-    async function uploadAudio(file, currentRowId) {
+    // --- 3. CHUNKED UPLOAD WITH AUTO-RESUME ---
+    async function uploadAudio(file, currentRowId, resumeUrl = null, resumeStart = 0) {
       isUploading = true;
       saveBtn.disabled = true;
+      cancelBtn.style.display = 'none';
       progressContainer.style.display = 'block';
-      progressBar.style.width = '0%';
       progressBar.style.background = '#1e88e5';
-      status.innerText = "Upload session ban raha hai...";
+      await requestWakeLock();
 
       try {
-        // Step 1: Apps Script se Drive Resumable Upload URL lein
-        const sessionRes = await fetch(APPS_SCRIPT_URL, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain" },
-          body: JSON.stringify({
-            action: "getUploadUrl",
-            fileName: `${currentRowId}_${Date.now()}_${file.name}`,
-            mimeType: file.type || "audio/mp4",
-            fileSize: file.size
-          })
-        });
+        let uploadUrl = resumeUrl;
+        let start = resumeStart;
 
-        const sessionData = await sessionRes.json();
-        if (!sessionData.uploadUrl) {
-          throw new Error(sessionData.message || "Upload URL nahi mila.");
+        if (!uploadUrl) {
+          status.innerText = "Upload session ban raha hai...";
+          const sessionRes = await fetch(APPS_SCRIPT_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain" },
+            body: JSON.stringify({
+              action: "getUploadUrl",
+              fileName: `${currentRowId}_${Date.now()}_${file.name}`,
+              mimeType: file.type || "audio/mp4",
+              fileSize: file.size
+            })
+          });
+
+          const sessionData = await sessionRes.json();
+          if (!sessionData.uploadUrl) {
+            throw new Error(sessionData.message || "Upload URL nahi mila.");
+          }
+          uploadUrl = sessionData.uploadUrl;
+          start = 0;
         }
 
-        // Step 2: 256 KB Chunked Upload with Auto-Retry
-        const CHUNK_SIZE = 256 * 1024;
-        let start = 0;
+        // Local memory mein save karein taaki close hone par resume ho sake
+        await saveState({ file, rowId: currentRowId, uploadUrl, start });
+        updateProgress(start, file.size);
+
+        const CHUNK_SIZE = 256 * 1024; // 256 KB
         let fileId = null;
 
         while (start < file.size) {
@@ -147,7 +224,7 @@
 
           while (!uploaded && retries < 5) {
             try {
-              const res = await fetch(sessionData.uploadUrl, {
+              const res = await fetch(uploadUrl, {
                 method: "PUT",
                 headers: {
                   "Content-Range": `bytes ${start}-${end - 1}/${file.size}`
@@ -161,6 +238,10 @@
                 const driveData = await res.json();
                 fileId = driveData.id;
                 uploaded = true;
+              } else if (res.status === 404 || res.status === 410) {
+                // Agar purana session expire ho gaya ho toh naya session shuru karein
+                await clearState();
+                return uploadAudio(file, currentRowId, null, 0);
               } else {
                 throw new Error("Drive HTTP " + res.status);
               }
@@ -172,14 +253,15 @@
           }
 
           if (!uploaded) {
-            throw new Error("Upload fail hua (CORS ya network drop). Dobara try karein.");
+            throw new Error("Net disconnect ho gaya. Net aane par Resume dabayein.");
           }
 
           start = end;
+          await saveState({ file, rowId: currentRowId, uploadUrl, start });
           updateProgress(start, file.size);
         }
 
-        // Step 3: Apps Script ko complete signal bhejein
+        // Upload complete -> Sheet update karein
         status.innerText = "Sheet update ho rahi hai...";
         await fetch(APPS_SCRIPT_URL, {
           method: "POST",
@@ -191,20 +273,43 @@
           })
         });
 
+        await clearState();
         isUploading = false;
+        releaseWakeLock();
         progressBar.style.width = '100%';
         progressBar.style.background = '#43a047';
         status.innerText = "Upload Complete! Drive & AppSheet mein save ho gaya.";
         saveBtn.style.display = 'none';
+        cancelBtn.style.display = 'none';
 
       } catch (err) {
         isUploading = false;
+        releaseWakeLock();
         progressBar.style.background = '#e53935';
-        status.innerText = "Error: " + err.message;
+        status.innerText = "Paused: " + err.message;
         saveBtn.style.display = 'block';
         saveBtn.disabled = false;
+        cancelBtn.style.display = 'block';
       }
     }
+
+    // Page load par check karein ki koi adhoora upload bacha hai kya
+    window.addEventListener('load', async () => {
+      try {
+        const pending = await getState();
+        if (pending && pending.file) {
+          selectedFile = pending.file;
+          document.getElementById("rowIdInput").value = pending.rowId;
+          audioPlayback.src = URL.createObjectURL(pending.file);
+          audioPlayback.style.display = 'block';
+          const pct = Math.round((pending.start / pending.file.size) * 100);
+          status.innerText = `Adhoora upload mila (${pct}%). Auto-resuming...`;
+          uploadAudio(pending.file, pending.rowId, pending.uploadUrl, pending.start);
+        }
+      } catch (e) {
+        console.log("DB check error:", e);
+      }
+    });
 
     function handleFileSelection(e) {
       const file = e.target.files[0];
@@ -226,13 +331,28 @@
     recordInput.onchange = handleFileSelection;
     attachInput.onchange = handleFileSelection;
 
-    saveBtn.onclick = () => {
+    saveBtn.onclick = async () => {
       const currentRowId = document.getElementById('rowIdInput').value.trim();
       if (!currentRowId) {
         status.innerText = "Please pehle Record ID enter karein.";
         return;
       }
-      if (selectedFile) uploadAudio(selectedFile, currentRowId);
+      const pending = await getState();
+      if (pending && pending.file && pending.rowId === currentRowId) {
+        uploadAudio(pending.file, pending.rowId, pending.uploadUrl, pending.start);
+      } else if (selectedFile) {
+        uploadAudio(selectedFile, currentRowId);
+      }
+    };
+
+    cancelBtn.onclick = async () => {
+      await clearState();
+      selectedFile = null;
+      audioPlayback.style.display = 'none';
+      progressContainer.style.display = 'none';
+      saveBtn.style.display = 'none';
+      cancelBtn.style.display = 'none';
+      status.innerText = "Pending upload cancel kar diya gaya. Naya audio select karein.";
     };
   </script>
 </body>
