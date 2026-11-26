@@ -34,6 +34,16 @@
     #saveBtn { background: #1e88e5; display: none; }
     .hidden-input { display: none; }
     audio { width: 100%; margin: 15px 0; display: none; }
+    
+    /* Live Progress Bar */
+    #progressContainer {
+      width: 100%; background: #e0e0e0; border-radius: 8px;
+      height: 14px; margin-top: 15px; overflow: hidden; display: none;
+    }
+    #progressBar {
+      width: 0%; height: 100%; background: #1e88e5;
+      transition: width 0.2s ease;
+    }
     #status { margin-top: 12px; font-size: 14px; color: #555; font-weight: 500; }
   </style>
 </head>
@@ -55,6 +65,9 @@
     <audio id="audioPlayback" controls></audio>
     <button id="saveBtn" class="btn">Save to AppSheet</button>
 
+    <div id="progressContainer">
+      <div id="progressBar"></div>
+    </div>
     <div id="status">Audio record ya attach karein (automatically save ho jayega).</div>
   </div>
 
@@ -67,21 +80,33 @@
     const audioPlayback = document.getElementById('audioPlayback');
     const saveBtn = document.getElementById('saveBtn');
     const status = document.getElementById('status');
+    const progressContainer = document.getElementById('progressContainer');
+    const progressBar = document.getElementById('progressBar');
 
-    // Service Worker register karein
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("./sw.js").catch(err => console.log("SW Error:", err));
     }
 
-    // URL se ?id= ya ?rowId= read karein
     const params = new URLSearchParams(window.location.search);
     const recordId = params.get("id") || params.get("rowId");
     if (recordId) {
       document.getElementById("rowIdInput").value = recordId;
     }
 
+    function updateProgress(loaded, total) {
+      const percent = Math.min(100, Math.round((loaded / total) * 100));
+      const loadedMB = (loaded / (1024 * 1024)).toFixed(2);
+      const totalMB = (total / (1024 * 1024)).toFixed(2);
+      progressContainer.style.display = 'block';
+      progressBar.style.width = percent + '%';
+      status.innerText = `Uploading... ${percent}% (${loadedMB} / ${totalMB} MB)`;
+    }
+
     async function uploadAudio(file, currentRowId) {
       saveBtn.disabled = true;
+      progressContainer.style.display = 'block';
+      progressBar.style.width = '0%';
+      progressBar.style.background = '#1e88e5';
       status.innerText = "Upload session ban raha hai...";
 
       try {
@@ -109,32 +134,72 @@
             body: file
           });
 
-          await reg.backgroundFetch.fetch(fetchId, [request], {
-            title: `Uploading Audio (${currentRowId})...`,
-            downloadTotal: file.size
+          const bgFetch = await reg.backgroundFetch.fetch(fetchId, [request], {
+            title: `Uploading Audio (${currentRowId})...`
           });
 
-          status.innerText = "Background upload start ho gaya! Ab aap tab close kar sakte hain.";
+          status.innerText = "Uploading... 0% (Tab close karne par bhi chalta rahega)";
           saveBtn.style.display = 'none';
+
+          // Live progress listener
+          bgFetch.addEventListener('progress', () => {
+            if (bgFetch.uploaded > 0) {
+              updateProgress(bgFetch.uploaded, file.size);
+            }
+            if (bgFetch.result === 'success') {
+              progressBar.style.width = '100%';
+              progressBar.style.background = '#43a047';
+              status.innerText = "Upload Complete! Drive & AppSheet mein save ho gaya.";
+            } else if (bgFetch.result === 'failure') {
+              progressBar.style.background = '#e53935';
+              status.innerText = "Upload Fail ho gaya (" + (bgFetch.failureReason || "Network error") + "). Dobara try karein.";
+              saveBtn.style.display = 'block';
+              saveBtn.disabled = false;
+            }
+          });
+
         } else {
-          status.innerText = "Uploading chal rahi hai, tab band na karein...";
-          const res = await fetch(sessionData.uploadUrl, { method: "PUT", body: file });
-          const driveData = await res.json();
+          // Fallback with live progress (XMLHttpRequest)
+          const xhr = new XMLHttpRequest();
+          xhr.open("PUT", sessionData.uploadUrl, true);
 
-          await fetch(APPS_SCRIPT_URL, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain" },
-            body: JSON.stringify({
-              action: "complete",
-              rowId: currentRowId,
-              fileId: driveData.id
-            })
-          });
+          xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable) updateProgress(e.loaded, e.total);
+          };
 
-          status.innerText = "Upload Complete! Saved to AppSheet.";
-          saveBtn.style.display = 'none';
+          xhr.onload = async () => {
+            if (xhr.status === 200 || xhr.status === 201) {
+              const driveData = JSON.parse(xhr.responseText);
+              status.innerText = "Sheet update ho rahi hai...";
+              await fetch(APPS_SCRIPT_URL, {
+                method: "POST",
+                headers: { "Content-Type": "text/plain" },
+                body: JSON.stringify({
+                  action: "complete",
+                  rowId: currentRowId,
+                  fileId: driveData.id
+                })
+              });
+              progressBar.style.width = '100%';
+              progressBar.style.background = '#43a047';
+              status.innerText = "Upload Complete! Drive & AppSheet mein save ho gaya.";
+              saveBtn.style.display = 'none';
+            } else {
+              throw new Error("Drive HTTP Error: " + xhr.status);
+            }
+          };
+
+          xhr.onerror = () => {
+            progressBar.style.background = '#e53935';
+            status.innerText = "Network error! Dobara Save dabayein.";
+            saveBtn.style.display = 'block';
+            saveBtn.disabled = false;
+          };
+
+          xhr.send(file);
         }
       } catch (err) {
+        progressBar.style.background = '#e53935';
         status.innerText = "Error: " + err.message;
         saveBtn.style.display = 'block';
         saveBtn.disabled = false;
