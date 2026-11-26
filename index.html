@@ -1,59 +1,174 @@
-<script>
-  const APPS_SCRIPT_URL = "YOUR_APPS_SCRIPT_WEB_APP_URL";
-
-  // 1. Service Worker register karein
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("./sw.js");
-  }
-
-  // 2. URL se ?rowId=123 read karein
-  const params = new URLSearchParams(window.location.search);
-  if (params.get("rowId")) {
-    document.getElementById("rowIdInput").value = params.get("rowId");
-  }
-
-  async function uploadAudio(file, currentRowId) {
-    status.innerText = "Upload session ban raha hai...";
-
-    // Step A: Apps Script se Drive Upload URL lein
-    const sessionRes = await fetch(APPS_SCRIPT_URL, {
-      method: "POST",
-      headers: { "Content-Type": "text/plain" },
-      body: JSON.stringify({
-        action: "getUploadUrl",
-        fileName: `${currentRowId}_${Date.now()}_${file.name}`,
-        mimeType: file.type || "audio/mp4",
-        fileSize: file.size
-      })
-    });
-    const { uploadUrl } = await sessionRes.json();
-
-    // Step B: Background Fetch start karein (Android Chrome)
-    const reg = await navigator.serviceWorker.ready;
-    if ("backgroundFetch" in reg) {
-      const fetchId = `${currentRowId}__${Date.now()}`;
-      const request = new Request(uploadUrl, {
-        method: "PUT",
-        body: file
-      });
-
-      await reg.backgroundFetch.fetch(fetchId, [request], {
-        title: `Uploading Audio (${currentRowId})...`,
-        downloadTotal: file.size
-      });
-
-      status.innerText = "Background upload start ho gaya! Ab aap tab close kar sakte hain.";
-    } else {
-      // Fallback (agar browser Background Fetch support na kare)
-      status.innerText = "Normal upload chal raha hai, tab band na karein...";
-      const res = await fetch(uploadUrl, { method: "PUT", body: file });
-      const driveData = await res.json();
-      await fetch(APPS_SCRIPT_URL, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain" },
-        body: JSON.stringify({ action: "complete", rowId: currentRowId, fileId: driveData.id })
-      });
-      status.innerText = "Upload Complete!";
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Voice Recorder</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      min-height: 90vh; margin: 0; background: #f4f6f8; padding: 20px; text-align: center;
     }
-  }
-</script>
+    .card {
+      background: #fff; padding: 25px; border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.1); width: 100%; max-width: 360px;
+    }
+    h2 { margin-top: 0; color: #333; }
+    .input-group { margin: 12px 0 18px 0; text-align: left; }
+    .input-group label {
+      font-size: 13px; color: #555; font-weight: 600; display: block; margin-bottom: 5px;
+    }
+    #rowIdInput {
+      width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px;
+      font-size: 15px; box-sizing: border-box;
+    }
+    .btn {
+      width: 100%; padding: 14px; margin: 8px 0; border: none; border-radius: 8px;
+      font-size: 16px; font-weight: bold; cursor: pointer; color: white; display: block;
+      box-sizing: border-box; text-align: center;
+    }
+    #recordLabel { background: #e53935; }
+    #attachLabel { background: #43a047; }
+    #saveBtn { background: #1e88e5; display: none; }
+    .hidden-input { display: none; }
+    audio { width: 100%; margin: 15px 0; display: none; }
+    #status { margin-top: 12px; font-size: 14px; color: #555; font-weight: 500; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Voice Recorder</h2>
+    
+    <div class="input-group">
+      <label for="rowIdInput">Record ID:</label>
+      <input type="text" id="rowIdInput" placeholder="Enter Record ID">
+    </div>
+
+    <label for="recordInput" id="recordLabel" class="btn">Record Audio</label>
+    <input type="file" id="recordInput" class="hidden-input" accept="audio/*" capture="microphone">
+
+    <label for="attachInput" id="attachLabel" class="btn">Attach Audio File</label>
+    <input type="file" id="attachInput" class="hidden-input" accept="audio/*">
+
+    <audio id="audioPlayback" controls></audio>
+    <button id="saveBtn" class="btn">Save to AppSheet</button>
+
+    <div id="status">Audio record ya attach karein (automatically save ho jayega).</div>
+  </div>
+
+  <script>
+    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxI5O_QROYqNVFPDhALnRHj263PfpvLESTIAOi3H22s1MDulirDxk2imD9PPu7CRutFZQ/exec";
+    let selectedFile = null;
+
+    const recordInput = document.getElementById('recordInput');
+    const attachInput = document.getElementById('attachInput');
+    const audioPlayback = document.getElementById('audioPlayback');
+    const saveBtn = document.getElementById('saveBtn');
+    const status = document.getElementById('status');
+
+    // Service Worker register karein
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(err => console.log("SW Error:", err));
+    }
+
+    // URL se ?id= ya ?rowId= read karein
+    const params = new URLSearchParams(window.location.search);
+    const recordId = params.get("id") || params.get("rowId");
+    if (recordId) {
+      document.getElementById("rowIdInput").value = recordId;
+    }
+
+    async function uploadAudio(file, currentRowId) {
+      saveBtn.disabled = true;
+      status.innerText = "Upload session ban raha hai...";
+
+      try {
+        const sessionRes = await fetch(APPS_SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: JSON.stringify({
+            action: "getUploadUrl",
+            fileName: `${currentRowId}_${Date.now()}_${file.name}`,
+            mimeType: file.type || "audio/mp4",
+            fileSize: file.size
+          })
+        });
+
+        const sessionData = await sessionRes.json();
+        if (!sessionData.uploadUrl) {
+          throw new Error(sessionData.message || "Upload URL nahi mila.");
+        }
+
+        const reg = await navigator.serviceWorker.ready;
+        if ("backgroundFetch" in reg) {
+          const fetchId = `${currentRowId}__${Date.now()}`;
+          const request = new Request(sessionData.uploadUrl, {
+            method: "PUT",
+            body: file
+          });
+
+          await reg.backgroundFetch.fetch(fetchId, [request], {
+            title: `Uploading Audio (${currentRowId})...`,
+            downloadTotal: file.size
+          });
+
+          status.innerText = "Background upload start ho gaya! Ab aap tab close kar sakte hain.";
+          saveBtn.style.display = 'none';
+        } else {
+          status.innerText = "Uploading chal rahi hai, tab band na karein...";
+          const res = await fetch(sessionData.uploadUrl, { method: "PUT", body: file });
+          const driveData = await res.json();
+
+          await fetch(APPS_SCRIPT_URL, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain" },
+            body: JSON.stringify({
+              action: "complete",
+              rowId: currentRowId,
+              fileId: driveData.id
+            })
+          });
+
+          status.innerText = "Upload Complete! Saved to AppSheet.";
+          saveBtn.style.display = 'none';
+        }
+      } catch (err) {
+        status.innerText = "Error: " + err.message;
+        saveBtn.style.display = 'block';
+        saveBtn.disabled = false;
+      }
+    }
+
+    function handleFileSelection(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      selectedFile = file;
+      audioPlayback.src = URL.createObjectURL(file);
+      audioPlayback.style.display = 'block';
+
+      const currentRowId = document.getElementById('rowIdInput').value.trim();
+      if (currentRowId) {
+        uploadAudio(file, currentRowId);
+      } else {
+        status.innerText = "Record ID khali hai. ID daal kar Save dabayein.";
+        saveBtn.style.display = 'block';
+      }
+    }
+
+    recordInput.onchange = handleFileSelection;
+    attachInput.onchange = handleFileSelection;
+
+    saveBtn.onclick = () => {
+      const currentRowId = document.getElementById('rowIdInput').value.trim();
+      if (!currentRowId) {
+        status.innerText = "Please pehle Record ID enter karein.";
+        return;
+      }
+      if (selectedFile) uploadAudio(selectedFile, currentRowId);
+    };
+  </script>
+</body>
+</html>
