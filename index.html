@@ -3,69 +3,399 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Voice Recorder</title>
+  <title>AOPL Voice Uploader</title>
   <link rel="manifest" href="manifest.json">
   <style>
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      min-height: 90vh; margin: 0; background: #f4f6f8; padding: 20px; text-align: center;
+    :root {
+      --primary: #6366f1;
+      --primary-hover: #4f46e5;
+      --success: #10b981;
+      --danger: #f43f5e;
+      --bg-gradient: radial-gradient(circle at 50% 0%, #1e1b4b 0%, #030712 100%);
+      --card-bg: rgba(15, 23, 42, 0.85);
+      --card-border: rgba(99, 102, 241, 0.3);
+      --text-main: #f9fafb;
+      --text-muted: #9ca3af;
+      --input-bg: rgba(2, 6, 23, 0.7);
+      --border-color: rgba(255, 255, 255, 0.12);
     }
-    .card {
-      background: #fff; padding: 25px; border-radius: 12px;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.1); width: 100%; max-width: 360px;
-    }
-    h2 { margin-top: 0; color: #333; }
-    .input-group { margin: 12px 0 18px 0; text-align: left; }
-    .input-group label {
-      font-size: 13px; color: #555; font-weight: 600; display: block; margin-bottom: 5px;
-    }
-    #rowIdInput {
-      width: 100%; padding: 10px; border: 1px solid #ccc; border-radius: 6px;
-      font-size: 15px; box-sizing: border-box;
-    }
-    .btn {
-      width: 100%; padding: 14px; margin: 8px 0; border: none; border-radius: 8px;
-      font-size: 16px; font-weight: bold; cursor: pointer; color: white; display: block;
-      box-sizing: border-box; text-align: center;
-    }
-    #recordLabel { background: #e53935; }
-    #attachLabel { background: #43a047; }
-    #saveBtn { background: #1e88e5; display: none; }
-    #cancelBtn { background: #757575; display: none; font-size: 14px; padding: 10px; }
-    .hidden-input { display: none; }
-    audio { width: 100%; margin: 15px 0; display: none; }
 
-    /* Live Progress Bar */
+    @keyframes cardEntrance {
+      0% { opacity: 0; transform: translateY(30px) scale(0.95); }
+      100% { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 30px 60px -15px rgba(0, 0, 0, 0.8), 0 0 35px rgba(99, 102, 241, 0.2); }
+      50% { box-shadow: 0 30px 60px -15px rgba(0, 0, 0, 0.8), 0 0 55px rgba(99, 102, 241, 0.4); }
+    }
+
+    @keyframes floatOrb1 {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(30px, -40px) scale(1.1); }
+    }
+
+    @keyframes floatOrb2 {
+      0%, 100% { transform: translate(0, 0) scale(1); }
+      50% { transform: translate(-30px, 40px) scale(1.15); }
+    }
+
+    @keyframes shimmer {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(100%); }
+    }
+
+    @keyframes waveBounce {
+      0%, 100% { height: 6px; }
+      50% { height: 24px; }
+    }
+
+    @keyframes popIn {
+      0% { transform: scale(0); opacity: 0; }
+      70% { transform: scale(1.15); opacity: 1; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    @keyframes fadeInSlide {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 95vh;
+      margin: 0;
+      background: var(--bg-gradient);
+      padding: 16px;
+      color: var(--text-main);
+      overflow-x: hidden;
+      position: relative;
+    }
+
+    /* Background Floating Orbs Animation */
+    .bg-orb {
+      position: absolute;
+      width: 250px;
+      height: 250px;
+      border-radius: 50%;
+      filter: blur(80px);
+      z-index: 0;
+      pointer-events: none;
+      opacity: 0.4;
+    }
+    .orb-1 { background: #4f46e5; top: 10%; left: 15%; animation: floatOrb1 8s infinite ease-in-out; }
+    .orb-2 { background: #db2777; bottom: 10%; right: 15%; animation: floatOrb2 10s infinite ease-in-out; }
+
+    .card {
+      position: relative;
+      z-index: 1;
+      background: var(--card-bg);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      padding: 34px 28px;
+      border-radius: 24px;
+      width: 100%;
+      max-width: 420px;
+      box-sizing: border-box;
+      text-align: center;
+      border: 1px solid var(--card-border);
+      animation: cardEntrance 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards, pulseGlow 5s infinite ease-in-out;
+    }
+
+    h2 {
+      margin-top: 0;
+      margin-bottom: 4px;
+      color: var(--text-main);
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+    }
+
+    .subtitle {
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-bottom: 24px;
+      font-weight: 400;
+    }
+
+    .input-group {
+      margin-bottom: 20px;
+      text-align: left;
+    }
+
+    .input-group label {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 700;
+      display: block;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    #rowIdInput {
+      width: 100%;
+      padding: 14px 16px;
+      border: 1px solid var(--border-color);
+      border-radius: 12px;
+      font-size: 15px;
+      box-sizing: border-box;
+      outline: none;
+      transition: all 0.25s ease;
+      background: var(--input-bg);
+      color: var(--text-main);
+    }
+
+    #rowIdInput::placeholder { color: #4b5563; }
+
+    #rowIdInput:focus {
+      border-color: var(--primary);
+      background: rgba(2, 6, 23, 0.95);
+      box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.25);
+    }
+
+    .btn {
+      width: 100%;
+      padding: 14px 16px;
+      margin: 10px 0;
+      border: none;
+      border-radius: 12px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      color: white;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      box-sizing: border-box;
+      transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease, filter 0.2s ease;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+    }
+
+    .btn:hover { transform: translateY(-2px); }
+    .btn:active { transform: scale(0.96); }
+
+    #recordLabel { background: linear-gradient(135deg, #f43f5e 0%, #be123c 100%); }
+    #recordLabel:hover { filter: brightness(1.1); box-shadow: 0 8px 20px rgba(244, 63, 94, 0.45); }
+
+    #attachLabel { background: linear-gradient(135deg, #10b981 0%, #047857 100%); }
+    #attachLabel:hover { filter: brightness(1.1); box-shadow: 0 8px 20px rgba(16, 185, 129, 0.45); }
+
+    #saveBtn {
+      background: linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%);
+      display: none;
+      animation: fadeInSlide 0.3s ease forwards;
+    }
+    #saveBtn:hover { filter: brightness(1.1); box-shadow: 0 8px 20px rgba(99, 102, 241, 0.45); }
+
+    #cancelBtn {
+      background: rgba(75, 85, 99, 0.4);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: none;
+      font-size: 14px;
+      padding: 12px;
+      animation: fadeInSlide 0.3s ease forwards;
+    }
+    #cancelBtn:hover { background: rgba(75, 85, 99, 0.6); }
+
+    .hidden-input { display: none; }
+
+    audio {
+      width: 100%;
+      margin: 16px 0;
+      display: none;
+      border-radius: 10px;
+      filter: invert(0.92) hue-rotate(180deg);
+      animation: fadeInSlide 0.4s ease forwards;
+    }
+
+    /* Live Wave Visualizer */
+    .wave-container {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      height: 28px;
+      margin-top: 14px;
+    }
+
+    .wave-bar {
+      width: 4px;
+      height: 6px;
+      background: var(--primary);
+      border-radius: 4px;
+      animation: waveBounce 0.8s infinite ease-in-out;
+    }
+
+    .wave-bar:nth-child(1) { animation-delay: 0.0s; }
+    .wave-bar:nth-child(2) { animation-delay: 0.15s; }
+    .wave-bar:nth-child(3) { animation-delay: 0.3s; }
+    .wave-bar:nth-child(4) { animation-delay: 0.45s; }
+    .wave-bar:nth-child(5) { animation-delay: 0.2s; }
+
+    /* GK Quiz Box during Upload */
+    .trivia-box {
+      display: none;
+      background: rgba(2, 6, 23, 0.75);
+      border: 1px solid rgba(99, 102, 241, 0.3);
+      border-radius: 14px;
+      padding: 16px;
+      margin-top: 16px;
+      text-align: left;
+      animation: fadeInSlide 0.4s ease forwards;
+    }
+
+    .trivia-header {
+      font-size: 11px;
+      font-weight: 700;
+      color: #818cf8;
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .trivia-question {
+      font-size: 14px;
+      font-weight: 600;
+      color: #f3f4f6;
+      margin-bottom: 12px;
+      line-height: 1.4;
+    }
+
+    .trivia-options {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .trivia-opt-btn {
+      background: rgba(30, 41, 59, 0.8);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: #e2e8f0;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.2s ease;
+    }
+
+    .trivia-opt-btn:hover { background: #4f46e5; border-color: #6366f1; }
+    .trivia-opt-btn.correct { background: #10b981 !important; border-color: #059669 !important; color: white; }
+    .trivia-opt-btn.wrong { background: #f43f5e !important; border-color: #e11d48 !important; color: white; }
+
+    /* Animated Success Checkmark */
+    .success-badge {
+      display: none;
+      width: 48px;
+      height: 48px;
+      margin: 16px auto 4px auto;
+      border-radius: 50%;
+      background: rgba(16, 185, 129, 0.15);
+      border: 2px solid var(--success);
+      color: var(--success);
+      font-size: 24px;
+      align-items: center;
+      justify-content: center;
+      animation: popIn 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+    }
+
+    /* Live Progress Bar with Shimmer */
     #progressContainer {
-      width: 100%; background: #e0e0e0; border-radius: 8px;
-      height: 14px; margin-top: 15px; overflow: hidden; display: none;
+      width: 100%;
+      background: rgba(2, 6, 23, 0.6);
+      border: 1px solid var(--border-color);
+      border-radius: 10px;
+      height: 12px;
+      margin-top: 16px;
+      overflow: hidden;
+      display: none;
+      position: relative;
     }
+    
     #progressBar {
-      width: 0%; height: 100%; background: #1e88e5;
-      transition: width 0.2s ease;
+      width: 0%;
+      height: 100%;
+      background: var(--primary);
+      transition: width 0.25s ease, background 0.3s ease;
+      border-radius: 10px;
+      position: relative;
+      overflow: hidden;
     }
-    #status { margin-top: 12px; font-size: 14px; color: #555; font-weight: 500; }
+
+    #progressBar::after {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; bottom: 0; right: 0;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+      animation: shimmer 1.4s infinite;
+    }
+
+    #status {
+      margin-top: 14px;
+      font-size: 13px;
+      color: var(--text-muted);
+      font-weight: 500;
+      line-height: 1.5;
+      transition: color 0.3s ease;
+    }
   </style>
 </head>
 <body>
+  <div class="bg-orb orb-1"></div>
+  <div class="bg-orb orb-2"></div>
+
   <div class="card">
-    <h2>Voice Recorder</h2>
+    <h2>AOPL Uploader</h2>
+    <div class="subtitle">Secure Voice Sync & Cloud Integration</div>
 
     <div class="input-group">
-      <label for="rowIdInput">Record ID:</label>
+      <label for="rowIdInput">Record ID</label>
       <input type="text" id="rowIdInput" placeholder="Enter Record ID">
     </div>
 
-    <label for="recordInput" id="recordLabel" class="btn">Record Audio</label>
+    <label for="recordInput" id="recordLabel" class="btn">
+      🎙️ Record Audio
+    </label>
     <input type="file" id="recordInput" class="hidden-input" accept="audio/*" capture="microphone">
 
-    <label for="attachInput" id="attachLabel" class="btn">Attach Audio File</label>
+    <label for="attachInput" id="attachLabel" class="btn">
+      📎 Attach Audio File
+    </label>
     <input type="file" id="attachInput" class="hidden-input" accept="audio/*">
 
     <audio id="audioPlayback" controls></audio>
-    <button id="saveBtn" class="btn">Save / Resume Upload</button>
-    <button id="cancelBtn" class="btn">Cancel Pending Upload</button>
+    <button id="saveBtn" class="btn">💾 Save / Resume Upload</button>
+    <button id="cancelBtn" class="btn">❌ Cancel Upload</button>
+
+    <div class="wave-container" id="waveVisualizer">
+      <div class="wave-bar"></div>
+      <div class="wave-bar"></div>
+      <div class="wave-bar"></div>
+      <div class="wave-bar"></div>
+      <div class="wave-bar"></div>
+    </div>
+
+    <!-- GK Quiz Box during Upload -->
+    <div class="trivia-box" id="triviaBox">
+      <div class="trivia-header">
+        <span>🧠 GK Challenge (Waiting for upload)</span>
+        <span id="triviaScore">Score: 0</span>
+      </div>
+      <div class="trivia-question" id="triviaQText">Question loading...</div>
+      <div class="trivia-options" id="triviaOptionsContainer"></div>
+    </div>
+
+    <div class="success-badge" id="successBadge">✓</div>
 
     <div id="progressContainer">
       <div id="progressBar"></div>
@@ -78,6 +408,71 @@
     let selectedFile = null;
     let isUploading = false;
     let wakeLock = null;
+    let triviaInterval = null;
+    let currentScore = 0;
+
+    // General Knowledge Question Bank
+    const gkQuestions = [
+      { q: "Bharat ki rajdhani (Capital) kya hai?", options: ["Mumbai", "New Delhi", "Kolkata", "Chennai"], answer: 1 },
+      { q: "Gujarat ka sabse bada shehar kaun sa hai?", options: ["Surat", "Ahmedabad", "Vadodara", "Rajkot"], answer: 1 },
+      { q: "Computer ka dimag (Brain) kise kaha jata hai?", options: ["Monitor", "RAM", "CPU", "Hard Disk"], answer: 2 },
+      { q: "Bharat ka rashtriya phool kaun sa hai?", options: ["Kamal (Lotus)", "Gulab", "Surajmukhi", "Genda"], answer: 0 },
+      { q: "World Wide Web (WWW) ke avishkarak kaun hain?", options: ["Bill Gates", "Tim Berners-Lee", "Steve Jobs", "Mark Zuckerberg"], answer: 1 },
+      { q: "Suraj ke sabse kareeb grah (Planet) kaun sa hai?", options: ["Venus", "Mars", "Mercury", "Jupiter"], answer: 2 },
+      { q: "Taj Mahal kis nadi ke kinare sthit hai?", options: ["Ganga", "Yamuna", "Narmada", "Tapti"], answer: 1 },
+      { q: "Cricket ka mecca kis ground ko kaha jata hai?", options: ["Wankhede", "Lord's", "MCG", "Eden Gardens"], answer: 1 }
+    ];
+
+    function startTrivia() {
+      const box = document.getElementById('triviaBox');
+      box.style.display = 'block';
+      currentScore = 0;
+      document.getElementById('triviaScore').innerText = `Score: 0`;
+      loadRandomQuestion();
+
+      // Har 7 seconds mein naya question auto change ho agar user answer na de
+      triviaInterval = setInterval(() => {
+        loadRandomQuestion();
+      }, 7000);
+    }
+
+    function stopTrivia() {
+      clearInterval(triviaInterval);
+      document.getElementById('triviaBox').style.display = 'none';
+    }
+
+    function loadRandomQuestion() {
+      const qObj = gkQuestions[Math.floor(Math.random() * gkQuestions.length)];
+      document.getElementById('triviaQText').innerText = qObj.q;
+      const optContainer = document.getElementById('triviaOptionsContainer');
+      optContainer.innerHTML = '';
+
+      qObj.options.forEach((opt, idx) => {
+        const btn = document.createElement('button');
+        btn.className = 'trivia-opt-btn';
+        btn.innerText = opt;
+        btn.onclick = () => {
+          // Disable all options after click
+          const allBtns = optContainer.querySelectorAll('button');
+          allBtns.forEach(b => b.disabled = true);
+
+          if (idx === qObj.answer) {
+            btn.classList.add('correct');
+            currentScore += 10;
+            document.getElementById('triviaScore').innerText = `Score: ${currentScore}`;
+          } else {
+            btn.classList.add('wrong');
+            allBtns[qObj.answer].classList.add('correct');
+          }
+
+          // Next question after 1.5 seconds
+          setTimeout(() => {
+            loadRandomQuestion();
+          }, 1500);
+        };
+        optContainer.appendChild(btn);
+      });
+    }
 
     const recordInput = document.getElementById('recordInput');
     const attachInput = document.getElementById('attachInput');
@@ -87,8 +482,9 @@
     const status = document.getElementById('status');
     const progressContainer = document.getElementById('progressContainer');
     const progressBar = document.getElementById('progressBar');
+    const waveVisualizer = document.getElementById('waveVisualizer');
+    const successBadge = document.getElementById('successBadge');
 
-    // --- 1. WAKE LOCK (Screen On rakhne ke liye) ---
     async function requestWakeLock() {
       try {
         if ('wakeLock' in navigator) {
@@ -106,7 +502,6 @@
       }
     }
 
-    // --- 2. INDEXEDDB (Local Backup & Auto-Resume) ---
     function openDB() {
       return new Promise((resolve, reject) => {
         const req = indexedDB.open("VoiceUploaderDB", 1);
@@ -151,7 +546,6 @@
       });
     }
 
-    // Tab close warning
     window.addEventListener('beforeunload', (e) => {
       if (isUploading) {
         e.preventDefault();
@@ -159,7 +553,6 @@
       }
     });
 
-    // URL se ?id= ya ?rowId= read karein
     const params = new URLSearchParams(window.location.search);
     const urlRecordId = params.get("id") || params.get("rowId");
     if (urlRecordId) {
@@ -175,13 +568,18 @@
       status.innerText = `Uploading... ${percent}% (${loadedMB} / ${totalMB} MB)`;
     }
 
-    // --- 3. CHUNKED UPLOAD WITH AUTO-RESUME ---
     async function uploadAudio(file, currentRowId, resumeUrl = null, resumeStart = 0) {
       isUploading = true;
       saveBtn.disabled = true;
       cancelBtn.style.display = 'none';
+      successBadge.style.display = 'none';
+      waveVisualizer.style.display = 'flex';
       progressContainer.style.display = 'block';
-      progressBar.style.background = '#1e88e5';
+      progressBar.style.background = 'var(--primary)';
+      status.style.color = 'var(--text-muted)';
+      
+      // Start GK Trivia game while waiting for upload
+      startTrivia();
       await requestWakeLock();
 
       try {
@@ -209,11 +607,10 @@
           start = 0;
         }
 
-        // Local memory mein save karein taaki close hone par resume ho sake
         await saveState({ file, rowId: currentRowId, uploadUrl, start });
         updateProgress(start, file.size);
 
-        const CHUNK_SIZE = 256 * 1024; // 256 KB
+        const CHUNK_SIZE = 256 * 1024;
         let fileId = null;
 
         while (start < file.size) {
@@ -239,7 +636,6 @@
                 fileId = driveData.id;
                 uploaded = true;
               } else if (res.status === 404 || res.status === 410) {
-                // Agar purana session expire ho gaya ho toh naya session shuru karein
                 await clearState();
                 return uploadAudio(file, currentRowId, null, 0);
               } else {
@@ -261,7 +657,6 @@
           updateProgress(start, file.size);
         }
 
-        // Upload complete -> Sheet update karein
         status.innerText = "Sheet update ho rahi hai...";
         await fetch(APPS_SCRIPT_URL, {
           method: "POST",
@@ -276,27 +671,32 @@
         await clearState();
         isUploading = false;
         releaseWakeLock();
+        stopTrivia();
+        waveVisualizer.style.display = 'none';
+        successBadge.style.display = 'flex';
         progressBar.style.width = '100%';
-        progressBar.style.background = '#43a047';
-        status.innerText = "Upload Complete! Closing window...";
+        progressBar.style.background = 'var(--success)';
+        status.style.color = 'var(--success)';
+        status.innerText = `Upload Complete! Final Score: ${currentScore}. Closing window...`;
         saveBtn.style.display = 'none';
         cancelBtn.style.display = 'none';
 
-        // --- Auto Close Window After 1.5 Seconds ---
         setTimeout(() => {
           window.close();
-          // Fallback agar browser direct close block kare
           setTimeout(() => {
             if (!window.closed) {
               status.innerText = "Upload Complete! You can now close this tab.";
             }
           }, 500);
-        }, 1500);
+        }, 1800);
 
       } catch (err) {
         isUploading = false;
         releaseWakeLock();
-        progressBar.style.background = '#e53935';
+        stopTrivia();
+        waveVisualizer.style.display = 'none';
+        progressBar.style.background = 'var(--danger)';
+        status.style.color = 'var(--danger)';
         status.innerText = "Paused: " + err.message;
         saveBtn.style.display = 'block';
         saveBtn.disabled = false;
@@ -304,7 +704,6 @@
       }
     }
 
-    // Page load par check karein ki koi adhoora upload bacha hai kya
     window.addEventListener('load', async () => {
       try {
         const pending = await getState();
@@ -329,11 +728,13 @@
       selectedFile = file;
       audioPlayback.src = URL.createObjectURL(file);
       audioPlayback.style.display = 'block';
+      successBadge.style.display = 'none';
 
       const currentRowId = document.getElementById('rowIdInput').value.trim();
       if (currentRowId) {
         uploadAudio(file, currentRowId);
       } else {
+        status.style.color = 'var(--text-muted)';
         status.innerText = "Record ID khali hai. ID daal kar Save dabayein.";
         saveBtn.style.display = 'block';
       }
@@ -358,11 +759,15 @@
 
     cancelBtn.onclick = async () => {
       await clearState();
+      stopTrivia();
       selectedFile = null;
       audioPlayback.style.display = 'none';
       progressContainer.style.display = 'none';
+      waveVisualizer.style.display = 'none';
+      successBadge.style.display = 'none';
       saveBtn.style.display = 'none';
       cancelBtn.style.display = 'none';
+      status.style.color = 'var(--text-muted)';
       status.innerText = "Pending upload cancel kar diya gaya. Naya audio select karein.";
     };
   </script>
