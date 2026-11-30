@@ -76,7 +76,6 @@
       position: relative;
     }
 
-    /* Background Floating Orbs Animation */
     .bg-orb {
       position: absolute;
       width: 250px;
@@ -118,8 +117,15 @@
     .subtitle {
       font-size: 13px;
       color: var(--text-muted);
-      margin-bottom: 24px;
+      margin-bottom: 20px;
       font-weight: 400;
+    }
+
+    .divider {
+      border: none;
+      height: 1px;
+      background: rgba(255, 255, 255, 0.1);
+      margin: 18px 0;
     }
 
     .input-group {
@@ -238,35 +244,44 @@
     .wave-bar:nth-child(4) { animation-delay: 0.45s; }
     .wave-bar:nth-child(5) { animation-delay: 0.2s; }
 
-    /* GK Quiz Box during Upload */
+    /* GK Quiz Box during Upload with Head, Score, Countdown & Separate Line */
     .trivia-box {
       display: none;
-      background: rgba(2, 6, 23, 0.75);
-      border: 1px solid rgba(99, 102, 241, 0.3);
-      border-radius: 14px;
-      padding: 16px;
-      margin-top: 16px;
+      background: rgba(2, 6, 23, 0.85);
+      border: 1px solid rgba(99, 102, 241, 0.4);
+      border-radius: 16px;
+      padding: 18px;
+      margin-top: 18px;
       text-align: left;
       animation: fadeInSlide 0.4s ease forwards;
     }
 
-    .trivia-header {
-      font-size: 11px;
+    .trivia-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
       font-weight: 700;
       color: #818cf8;
       text-transform: uppercase;
       letter-spacing: 0.8px;
-      margin-bottom: 8px;
+    }
+
+    .trivia-stats-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      margin-top: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #38bdf8;
     }
 
     .trivia-question {
       font-size: 14px;
       font-weight: 600;
       color: #f3f4f6;
-      margin-bottom: 12px;
+      margin: 12px 0;
       line-height: 1.4;
     }
 
@@ -277,10 +292,10 @@
     }
 
     .trivia-opt-btn {
-      background: rgba(30, 41, 59, 0.8);
-      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid rgba(255, 255, 255, 0.12);
       color: #e2e8f0;
-      padding: 8px 10px;
+      padding: 9px 10px;
       border-radius: 8px;
       font-size: 12px;
       font-weight: 500;
@@ -357,6 +372,7 @@
   <div class="card">
     <h2>AOPL Uploader</h2>
     <div class="subtitle">Secure Voice Sync & Cloud Integration</div>
+    <hr class="divider">
 
     <div class="input-group">
       <label for="rowIdInput">Record ID</label>
@@ -385,11 +401,16 @@
       <div class="wave-bar"></div>
     </div>
 
-    <!-- GK Quiz Box during Upload -->
+    <!-- GK Quiz Box during Upload (Head, Score, Countdown, Separate Line) -->
     <div class="trivia-box" id="triviaBox">
-      <div class="trivia-header">
-        <span>🧠 GK Challenge (Waiting for upload)</span>
-        <span id="triviaScore">Score: 0</span>
+      <div class="trivia-head">
+        <span>🧠 GK Challenge</span>
+        <span id="triviaTimer" style="color: #f43f5e;">⏳ 08s</span>
+      </div>
+      <hr class="divider" style="margin: 8px 0;">
+      <div class="trivia-stats-row">
+        <span id="triviaScoreText">Score: 0 pts</span>
+        <span style="font-size: 11px; color: var(--text-muted);">Upload in progress...</span>
       </div>
       <div class="trivia-question" id="triviaQText">Question loading...</div>
       <div class="trivia-options" id="triviaOptionsContainer"></div>
@@ -408,10 +429,10 @@
     let selectedFile = null;
     let isUploading = false;
     let wakeLock = null;
-    let triviaInterval = null;
+    let triviaTimerInterval = null;
+    let questionCountdown = 8;
     let currentScore = 0;
 
-    // General Knowledge Question Bank
     const gkQuestions = [
       { q: "Bharat ki rajdhani (Capital) kya hai?", options: ["Mumbai", "New Delhi", "Kolkata", "Chennai"], answer: 1 },
       { q: "Gujarat ka sabse bada shehar kaun sa hai?", options: ["Surat", "Ahmedabad", "Vadodara", "Rajkot"], answer: 1 },
@@ -427,21 +448,24 @@
       const box = document.getElementById('triviaBox');
       box.style.display = 'block';
       currentScore = 0;
-      document.getElementById('triviaScore').innerText = `Score: 0`;
-      loadRandomQuestion();
-
-      // Har 7 seconds mein naya question auto change ho agar user answer na de
-      triviaInterval = setInterval(() => {
-        loadRandomQuestion();
-      }, 7000);
+      updateScoreDisplay();
+      loadNextQuestion();
     }
 
     function stopTrivia() {
-      clearInterval(triviaInterval);
+      clearInterval(triviaTimerInterval);
       document.getElementById('triviaBox').style.display = 'none';
     }
 
-    function loadRandomQuestion() {
+    function updateScoreDisplay() {
+      document.getElementById('triviaScoreText').innerText = `Score: ${currentScore} pts`;
+    }
+
+    function loadNextQuestion() {
+      clearInterval(triviaTimerInterval);
+      questionCountdown = 8;
+      document.getElementById('triviaTimer').innerText = `⏳ 0${questionCountdown}s`;
+
       const qObj = gkQuestions[Math.floor(Math.random() * gkQuestions.length)];
       document.getElementById('triviaQText').innerText = qObj.q;
       const optContainer = document.getElementById('triviaOptionsContainer');
@@ -452,26 +476,37 @@
         btn.className = 'trivia-opt-btn';
         btn.innerText = opt;
         btn.onclick = () => {
-          // Disable all options after click
+          clearInterval(triviaTimerInterval);
           const allBtns = optContainer.querySelectorAll('button');
           allBtns.forEach(b => b.disabled = true);
 
           if (idx === qObj.answer) {
             btn.classList.add('correct');
             currentScore += 10;
-            document.getElementById('triviaScore').innerText = `Score: ${currentScore}`;
+            updateScoreDisplay();
           } else {
             btn.classList.add('wrong');
             allBtns[qObj.answer].classList.add('correct');
           }
 
-          // Next question after 1.5 seconds
           setTimeout(() => {
-            loadRandomQuestion();
-          }, 1500);
+            loadNextQuestion();
+          }, 1400);
         };
         optContainer.appendChild(btn);
       });
+
+      // Countdown timer tick per second
+      triviaTimerInterval = setInterval(() => {
+        questionCountdown--;
+        if (questionCountdown >= 0) {
+          document.getElementById('triviaTimer').innerText = `⏳ 0${questionCountdown}s`;
+        }
+        if (questionCountdown <= 0) {
+          clearInterval(triviaTimerInterval);
+          loadNextQuestion(); // Time up, next question
+        }
+      }, 1000);
     }
 
     const recordInput = document.getElementById('recordInput');
@@ -578,7 +613,6 @@
       progressBar.style.background = 'var(--primary)';
       status.style.color = 'var(--text-muted)';
       
-      // Start GK Trivia game while waiting for upload
       startTrivia();
       await requestWakeLock();
 
@@ -677,7 +711,7 @@
         progressBar.style.width = '100%';
         progressBar.style.background = 'var(--success)';
         status.style.color = 'var(--success)';
-        status.innerText = `Upload Complete! Final Score: ${currentScore}. Closing window...`;
+        status.innerText = `Upload Complete! Final Score: ${currentScore} pts. Closing window...`;
         saveBtn.style.display = 'none';
         cancelBtn.style.display = 'none';
 
