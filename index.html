@@ -278,9 +278,20 @@
         releaseWakeLock();
         progressBar.style.width = '100%';
         progressBar.style.background = '#43a047';
-        status.innerText = "Upload Complete! Drive & AppSheet mein save ho gaya.";
+        status.innerText = "Upload Complete! Closing window...";
         saveBtn.style.display = 'none';
         cancelBtn.style.display = 'none';
+
+        // --- Auto Close Window After 1.5 Seconds ---
+        setTimeout(() => {
+          window.close();
+          // Fallback agar browser direct close block kare
+          setTimeout(() => {
+            if (!window.closed) {
+              status.innerText = "Upload Complete! You can now close this tab.";
+            }
+          }, 500);
+        }, 1500);
 
       } catch (err) {
         isUploading = false;
